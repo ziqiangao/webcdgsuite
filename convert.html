@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Text to CDG Converter</title>
+</head>
+<body>
+  <h1>Text to CDG Converter</h1>
+  <input type="file" id="fileInput" accept=".txt">
+  <button id="convertBtn">Convert to .cdg</button>
+
+  <script>
+    // Pad or fix a line
+    function processLine(line) {
+      line = line.trim();
+      if (!line || !line.startsWith('0')) {
+        // Line is blank or doesn't start with 0 → 24 zeros
+        return '00'.repeat(24);
+      }
+      // Keep only hex characters and pad/truncate to 24 bytes (48 hex chars)
+      line = line.replace(/[^0-9A-Fa-f]/g, '');
+      line = line.padEnd(48, '0').slice(0, 48);
+      return line;
+    }
+
+    // Convert file content to byte array
+    function convertToCdg(content) {
+      const lines = content.split(/\r?\n/);
+      const processedLines = lines.map(processLine);
+      // Convert each pair of hex characters into a byte
+      const bytes = processedLines.flatMap(line => {
+        const arr = [];
+        for (let i = 0; i < line.length; i += 2) {
+          arr.push(parseInt(line.slice(i, i+2), 16));
+        }
+        return arr;
+      });
+      return new Uint8Array(bytes);
+    }
+
+    document.getElementById('convertBtn').addEventListener('click', () => {
+      const fileInput = document.getElementById('fileInput');
+      if (!fileInput.files.length) {
+        alert("Please select a text file!");
+        return;
+      }
+      const file = fileInput.files[0];
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        const content = e.target.result;
+        const cdgBytes = convertToCdg(content);
+
+        const blob = new Blob([cdgBytes], { type: 'application/octet-stream' });
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = file.name.replace(/\.\w+$/, '.cdg');
+        link.click();
+      };
+      reader.readAsText(file);
+    });
+  </script>
+</body>
+</html>

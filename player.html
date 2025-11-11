@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>File Selector for CDG and Audio with AudioContext and Sync Frames</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <!-- JSZip for ZIP file handling -->
+    <style>
+        @media (prefers-color-scheme: dark) {
+            * {
+                background-color: #111 !important;
+                color: #eee !important;
+            }
+        }
+    </style>
+</head>
+
+<body>
+    <h1>Select CDG and Audio Files</h1>
+
+    <!-- File input for CDG, Audio files, and ZIP files -->
+    <input type="file" id="fileInput" onclick="dopopupwindow()" accept=".cdg, audio/*, .zip" multiple />
+
+    <!-- Audio controls -->
+    <button id="playBtn">Start</button>
+    <button id="stopBtn">Stop</button>
+
+    <!-- Display the current frame -->
+    <div>
+        <h2>Current Frame: <span id="currentFrameDisplay">0</span></h2>
+    </div>
+
+    <!-- Display the chunks -->
+    <pre id="output" style="display: none;"></pre>
+    <script>
+
+        const popupdoc = `
+        <head>
+    <meta charset="utf-8"/>
+    <title>CDG</title>
+    <link rel="stylesheet" href="cdg.css" />
+</head>
+
+<body id="bg"><canvas id="cdg" width="1200" height="864"></canvas>
+    <script src="cdg.js" />
+</body>
+`
+
+        // Web Audio API components
+        let audioContext = new (window.AudioContext || window.webkitAudioContext)();
+        let audioSourceNode = null;
+        let audioBuffer = null;
+        let isPlaying = false;
+        let isPaused = false
+        let audioGainNode = audioContext.createGain();
+        audioGainNode.connect(audioContext.destination); // Connect gain to the context's output (speakers)
+        let popup;
+
+        let frameRate = 300; // Desired frame rate (300 FPS)
+        let frameDuration = 1 / frameRate; // Duration of each frame in seconds
+        let currentFrame = 0;
+        let lastUpdateTime = 0; // Store the last audio playback time for frame calculation
+        let pausedTime = 0; // Store time of pause if the audio is paused
+
+        let chunkArrays; // Store the Uint8Arrays
+
+        function splitIntoChunks(data, chunkSize = 24) {
+            const chunks = [];
+            for (let i = 0; i < data.byteLength; i += chunkSize) {
+                const chunk = data.slice(i, i + chunkSize); chunks.push(new
+                    Uint8Array(chunk));
+            } return chunks;
+        } function displayCDGChunks(arrayBuffer) {
+            chunkArrays = splitIntoChunks(arrayBuffer); // Optional: for debugging, you can still log them //
+            console.log(chunkArrays.map(chunk => Array.from(chunk)));
+        }
+
+
+        // Handle the file selection for CDG, Audio, and ZIP files
+        document.getElementById('fileInput').addEventListener('change', function (event) {
+            document.getElementById('stopBtn').click()
+            const files = event.target.files;
+            let cdgFile = null;
+            let audioFile = null;
+            let zipFile = null;
+
+            for (let file of files) {
+                if (file.name.endsWith('.zip')) {
+                    zipFile = file;
+                } else if (file.name.endsWith('.cdg')) {
+                    cdgFile = file;
+                } else if (file.type.startsWith('audio/')) {
+                    audioFile = file;
+                }
+            }
+            let chunkArrays
+            // If a ZIP file is selected, extract the files
+            if (zipFile) {
+                const reader = new FileReader();
+                reader.onload = function (e) {
+                    const zip = new JSZip();
+                    zip.loadAsync(e.target.result).then(function (zipContent) {
+                        let cdgFileFound = false;
+                        let audioFileFound = false;
+
+                        zipContent.forEach(function (relativePath, zipEntry) {
+                            if (zipEntry.name.endsWith('.cdg')) {
+                                cdgFileFound = true;
+                                zipEntry.async('arraybuffer').then(function (content) {
+                                    displayCDGChunks(content);
+                                });
+                            } else if (zipEntry.name.match(/\.(mp3|wav|ogg)$/i)) {
+                                audioFileFound = true;
+                                zipEntry.async('arraybuffer').then(function (content) {
+                                    audioContext.decodeAudioData(content, function (buffer) {
+                                        audioBuffer = buffer;
+                                    }, function (error) {
+                                        console.error('Error decoding audio data:', error);
+                                    });
+                                });
+                            }
+                        });
+                    });
+                };
+                reader.readAsArrayBuffer(zipFile); // Read the ZIP file as binary
+
+            }
+
+            // Handle the .cdg file directly
+            if (cdgFile) {
+                const reader = new FileReader();
+                reader.onload = function (e) {
+                    const arrayBuffer = e.target.result;
+                    displayCDGChunks(arrayBuffer);
+                };
+                reader.readAsArrayBuffer(cdgFile); // Read the .cdg file as binary
+            } else {
+                document.getElementById('output').textContent = 'No .cdg file selected.';
+            }
+
+            // Handle the audio file directly if no ZIP
+            if (audioFile && !zipFile) {
+                const reader = new FileReader();
+                reader.onload = function (e) {
+                    const arrayBuffer = e.target.result;
+                    audioContext.decodeAudioData(arrayBuffer, function (buffer) {
+                        audioBuffer = buffer;
+                    }, function (error) {
+                        console.error('Error decoding audio data:', error);
+                    });
+                };
+                reader.readAsArrayBuffer(audioFile); // Read the audio file as binary
+            }
+        });
+
+        // Display CDG chunks and sync with current frame
+        function displayCDGChunks(arrayBuffer) {
+            chunkArrays = splitIntoChunks(arrayBuffer);
+            executeCommands(chunkArrays[pframe]); // send Uint8Array directly
+
+        }
+
+
+
+
+        let it
+
+        // This ensures the popup closes when the main window is closed
+        window.onbeforeunload = function () {
+            if (popup && !popup.closed) {
+                popup.close(); // Close the popup if the main window is closed
+            }
+        };
+
+        window.addEventListener("message", (event) => {
+            document.getElementById('stopBtn').click()
+        });
+
+        // Function to open the popup window
+        function dopopupwindow() {
+            if (popup && !popup.closed) {
+                popup.focus(); // Focus on the popup if it's already open
+            } else {
+                popup = window.open('cdg.html', 'CDG', 'width=600,height=432,resizable=no,left=300,top=200');
+            }
+        }
+
+        function CDGActive() {
+            return popup && !popup.closed || false
+        }
+        function executeCommands(c = []) {
+            if (Array.isArray(c)) {
+                if (CDGActive()) {
+                    // Send Uint8Arrays directly
+                    popup.addcommands(c)
+                } else {
+                    console.warn("CDG Context is not active");
+                }
+            } else {
+                console.error("Input is not an array");
+            }
+        }
+
+
+
+        // Play button functionality using AudioContext
+        document.getElementById('playBtn').addEventListener('click', function () {
+
+            if (audioBuffer && !isPlaying) {
+                // If the AudioContext is suspended, resume it
+
+                if (audioContext.state === 'suspended') {
+
+                    audioContext.resume();
+                }
+
+                // Start playback of the audio
+                audioSourceNode = audioContext.createBufferSource();
+                audioSourceNode.buffer = audioBuffer;
+                audioSourceNode.connect(audioGainNode);
+                audioSourceNode.start();
+                isPlaying = true;
+                pframe = 0; // Reset frame processing
+
+                // Start the frame update loop
+                it = setInterval(updateFrame, 1000 / 300);
+
+            } else if (isPlaying) {
+                if (isPaused) {
+                    audioContext.resume()
+                    isPaused = false
+                } else {
+                    audioContext.suspend()
+                    isPaused = true
+                }
+
+            }
+            dopopupwindow(); // Open the CDG popup window
+            document.getElementById('playBtn').innerText = isPlaying ? (isPaused ? 'Resume' : 'Pause') : 'Start'
+        });
+
+
+        // Function to update the frame at 300 FPS in sync with audio playback
+        let pframe = 0
+        let buffer = []
+        function updateFrame() {
+            if (isPlaying && audioSourceNode) {
+                if (popup.closed) {
+                    document.getElementById('stopBtn').click()
+                    return
+                }
+                // Calculate the current frame based on the audio playback time
+                const elapsedTime = audioContext.currentTime;
+                currentFrame = Math.floor(elapsedTime * frameRate);
+
+                document.getElementById('currentFrameDisplay').textContent = currentFrame;
+                if (chunkArrays) {
+                    if (currentFrame >= chunkArrays.length) {
+                        document.getElementById('stopBtn').click()
+                        return
+                    }
+
+                    // Process frames up to the current frame
+
+                    while (pframe < currentFrame) {
+                        const command = chunkArrays[pframe]; if (command) { executeCommands([command]); }
+                        pframe += 1;
+                    }
+                }
+            }
+        } // Stop button functionality (pause and reset to start)
+        document.getElementById('stopBtn').addEventListener('click', function () {
+            if (audioSourceNode) {
+                audioSourceNode.stop();
+                isPlaying = false;
+                isPaused = false
+                document.getElementById('playBtn').innerText = isPlaying ?
+                    (isPaused ? 'Resume' : 'Pause') : 'Start' // Stop the frame updates clearInterval(it) // Reset the AudioContext and frame count
+                audioContext.close().then(() => {
+                    audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                    audioGainNode = audioContext.createGain();
+                    audioGainNode.connect(audioContext.destination);
+                    audioContext.suspend()
+                    currentFrame = 0;
+                    pframe = 0;
+                    document.getElementById('currentFrameDisplay').textContent = currentFrame;
+                });
+            }
+
+        });
+
+
+    </script>
+</body>
+
+</html>
