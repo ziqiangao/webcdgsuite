@@ -1,6 +1,7 @@
 voffset = 0 // pixels offset up
 hoffset = 0 // pixels offset left
 
+dispatcheg = undefined
 const BORDER_ENABLE = 0
 const canvas = document.getElementById('cdg');
 const ctx = canvas.getContext('2d');
